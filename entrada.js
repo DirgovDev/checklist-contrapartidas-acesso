@@ -25,6 +25,49 @@
     if (b !== null) { busca.delete('bilhete'); history.replaceState(null, '', location.pathname + (busca.toString() ? '?' + busca : '') + location.hash); }
   } catch (e) { /* navegador antigo: abre sem parâmetros */ }
 
+  /* ---------- Continuar com Google (Google Identity Services, nesta página) ----------
+     O sistema (no quadro) pede por mensagem; esta página mostra o botão oficial do Google, recebe o ID token e
+     reabre o sistema com ?gid=<token>, que o servidor confere no Google (destinatário, validade, uso único).
+     Não usa a conta Google padrão do navegador: funciona com várias contas conectadas. */
+  var clienteGoogle = String((document.querySelector('meta[name="ccp-google-client-id"]') || {}).content || '').trim();
+  var janela = document.getElementById('google-janela'), erroG = document.getElementById('google-erro');
+  var gsiPronto = null, anterior = null;
+  function carregarGsi() {
+    if (gsiPronto) return gsiPronto;
+    gsiPronto = new Promise(function (ok, falhou) {
+      var sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+      sc.onload = function () { ok(); }; sc.onerror = function () { gsiPronto = null; falhou(); };
+      document.head.appendChild(sc);
+    });
+    return gsiPronto;
+  }
+  function fecharGoogle() { janela.hidden = true; if (anterior && anterior.focus) anterior.focus(); }
+  function abrirGoogle() {
+    anterior = document.activeElement;
+    erroG.hidden = true; janela.hidden = false;
+    document.getElementById('google-cancelar').focus();
+    carregarGsi().then(function () {
+      google.accounts.id.initialize({ client_id: clienteGoogle, callback: function (resp) {
+        fecharGoogle();
+        if (!resp || !resp.credential) return;
+        quadro.removeAttribute('src');
+        parametros = '?origem=github&gid=' + encodeURIComponent(resp.credential);
+        carregar();
+      }, ux_mode: 'popup', auto_select: false, itp_support: true, use_fedcm_for_button: true });
+      var alvo = document.getElementById('google-botao'); alvo.textContent = '';
+      google.accounts.id.renderButton(alvo, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', locale: 'pt-BR', width: 280 });
+    }).catch(function () {
+      erroG.textContent = 'Não foi possível carregar o login do Google. Verifique a conexão e tente de novo.'; erroG.hidden = false;
+    });
+  }
+  document.getElementById('google-cancelar').addEventListener('click', fecharGoogle);
+  janela.addEventListener('keydown', function (e) { if (e.key === 'Escape') fecharGoogle(); });
+  window.addEventListener('message', function (e) {
+    var origemOk = /^https:\/\/([a-z0-9-]+\.)*googleusercontent\.com$/.test(e.origin) || e.origin === 'https://script.google.com';
+    if (!origemOk || !e.data || e.data.ccp !== 'entrar-google' || !clienteGoogle) return;
+    abrirGoogle();
+  });
+
   function mostrarFalha(msg) {
     clearTimeout(limite); clearInterval(progresso);
     carga.hidden = true; falha.hidden = false; quadro.hidden = true; document.body.classList.remove('carregado');
@@ -39,7 +82,7 @@
     limite = setTimeout(function () { mostrarFalha(); }, 45000);
     if (semCookiesSuportado) quadro.setAttribute('credentialless', '');
     quadro.src = endereco + parametros;
-    parametros = '?origem=github'; // o bilhete é de uso único: "Tentar novamente" não o reenvia
+    parametros = '?origem=github'; // bilhete e ID token são de uso único: "Tentar novamente" não os reenvia
   }
   quadro.addEventListener('load', function () {
     if (!quadro.src) return;
